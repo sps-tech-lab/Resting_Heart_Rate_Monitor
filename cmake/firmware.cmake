@@ -1,4 +1,4 @@
-set(PROJECT_VER "0.1.0")
+set(PROJECT_VER "0.2.0")
 set(COMPONENTS app)
 set(EXTRA_COMPONENT_DIRS "${CMAKE_SOURCE_DIR}/app" "${CMAKE_SOURCE_DIR}/src/logger" "${BOARD_DIR}/bsp")
 set(SDKCONFIG "${CMAKE_BINARY_DIR}/sdkconfig")

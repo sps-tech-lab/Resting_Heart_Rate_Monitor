@@ -1,9 +1,12 @@
 #pragma once
-#include <cstdint>
+#include "logger.hpp"
+
 namespace bsp {
 inline constexpr char mount_path[] = "/sd";
 bool mount();
 bool unmount();
-int64_t now_us();
-void wait_until(int64_t deadline_us);
-}
+bool init_screen();
+bool init_sensors();
+logger::Source &capture();
+void finish(const char *error);
+} // namespace bsp

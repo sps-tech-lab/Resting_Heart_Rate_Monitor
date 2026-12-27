@@ -1,5 +1,4 @@
 #include "bsp.hpp"
-#include "esp_timer.h"
 #include <cstdio>
 #include "driver/sdmmc_host.h"
 #include "esp_vfs_fat.h"
@@ -43,9 +42,4 @@ bool mount() {
     return true;
 }
 bool unmount() { return esp_vfs_fat_sdcard_unmount(mount_path, card) == ESP_OK; }
-int64_t now_us() { return esp_timer_get_time(); }
-void wait_until(int64_t deadline_us) {
-    while (now_us() < deadline_us)
-        vTaskDelay(1);
-}
 } // namespace bsp

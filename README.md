@@ -10,7 +10,7 @@ Install CMake 3.21+, Ninja and Python 3. For the board build, install ESP-IDF
 with ESP32-S3 tools. Run once after cloning, before opening CLion:
 
 ```bash
-./setup-clion.sh
+./scripts/setup-clion.sh
 ```
 
 This generates the local `esp32s3` preset. The default SDK is `~/GIT/esp-idf`.
@@ -36,11 +36,10 @@ ctest --preset host
 * Run:
 ```bash
 ls /dev/cu.*
-./watch.sh flash
+./scripts/watch.sh flash
 ```
 
 To attach during an existing run
 ```bash
-./watch.sh monitor
+./scripts/watch.sh monitor
 ```
-

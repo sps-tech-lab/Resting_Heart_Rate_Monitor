@@ -1,3 +1,6 @@
+//
+// Created by :: SPS :: on 27.12.2026
+//
 #include <algorithm>
 #include <cstdio>
 #include <string>
@@ -5,14 +8,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "logger.hpp"
-#include "bsp.hpp"
 
 namespace logger {
 namespace {
 constexpr int second_us = 1'000'000;
-constexpr int duration_us = duration_seconds * second_us;
-constexpr int ppg_period_us = 10'000;
-constexpr int imu_period_us = 16'000;
 constexpr int sync_interval_us = 5 * second_us;
 constexpr int progress_interval_us = 10 * second_us;
 constexpr int buffer_size = 8192;
@@ -38,88 +37,102 @@ struct File {
 
 } // namespace
 
-bool record(const std::string &root, Progress progress) {
+Result record(const std::string &root, Source &source, Stats &stats) {
+    stats = {};
     std::string dir;
     for (int i = 1;; ++i) {
-        dir = root + "/session_test_" + std::to_string(i);
+        dir = root + "/session_" + (source.live() ? "imu_" : "test_") + std::to_string(i);
         if (mkdir(dir.c_str(), 0755) == 0) {
             break;
         }
         if (errno != EEXIST) {
-            return false;
+            return Result::storage;
         }
     }
     puts(dir.c_str());
     File meta(dir + "/metadata.json");
-    if (!meta.stream) {
-        return false;
-    }
-    if (fprintf(
+    if (!meta.stream ||
+        fprintf(
             meta.stream,
-            R"({"schema":1,"synthetic":true,"utc":null,"clock":"scheduled_us","ppg_hz":%g,"imu_hz":%g})",
-            double(second_us) / ppg_period_us, double(second_us) / imu_period_us) < 0 ||
+            R"({"schema":2,"firmware":"0.2.0","utc":null,"duration_us":%d,"ppg":{"source":"synthetic","hz":%d,"clock":"scheduled_us"},"imu":{"source":"%s","clock":"%s","nominal_hz":%.1f,"counts_per_g":8192,"range_g":4,"gyro":false}})",
+            duration_us, second_us / ppg_period, source.live() ? "QMI8658" : "fixture",
+            source.live() ? "read_complete_us" : "scheduled_us",
+            double(second_us) / imu_period) < 0 ||
         !meta.finish()) {
-        return false;
+        return Result::storage;
     }
     File ppg(dir + "/ppg.csv"), imu(dir + "/imu.csv"), events(dir + "/events.csv");
     if (!ppg.stream || !imu.stream || !events.stream) {
-        return false;
+        return Result::storage;
     }
     static char ppg_buffer[buffer_size], imu_buffer[buffer_size];
-    setvbuf(ppg.stream, ppg_buffer, _IOFBF, sizeof ppg_buffer);
-    setvbuf(imu.stream, imu_buffer, _IOFBF, sizeof imu_buffer);
-    fputs("seq,t_us,red_counts,ir_counts,flags\n", ppg.stream);
-    fputs("seq,t_us,ax_raw,ay_raw,az_raw,gx_raw,gy_raw,gz_raw,flags\n", imu.stream);
-    fputs("t_us,event,value\n0,start,synthetic\n", events.stream);
-    if (!events.sync()) {
-        return false;
+    if (setvbuf(ppg.stream, ppg_buffer, _IOFBF, sizeof ppg_buffer) ||
+        setvbuf(imu.stream, imu_buffer, _IOFBF, sizeof imu_buffer) ||
+        fputs("seq,t_us,red_counts,ir_counts,flags\n", ppg.stream) < 0 ||
+        fputs("seq,t_us,ax_raw,ay_raw,az_raw,flags\n", imu.stream) < 0 ||
+        fputs("t_us,event,value\n0,start,2\n", events.stream) < 0 || !events.sync()) {
+        return Result::storage;
     }
-    int ppg_count = 0, imu_count = 0;
-    long long max_lag_us = 0;
-    auto start = bsp::now_us();
-    while (true) {
-        const int elapsed_us =
-            std::min({ppg_count * ppg_period_us, imu_count * imu_period_us, duration_us});
-        bsp::wait_until(start + elapsed_us);
-        auto lag = bsp::now_us() - start - elapsed_us;
-        if (lag > max_lag_us) {
-            max_lag_us = lag;
-        }
-        if (elapsed_us && elapsed_us % sync_interval_us == 0 && (!ppg.sync() || !imu.sync())) {
-            return false;
-        }
-        if (progress && elapsed_us && elapsed_us % progress_interval_us == 0) {
-            progress(elapsed_us / second_us, ppg_count, imu_count, max_lag_us);
-        }
-        if (elapsed_us == duration_us) {
+    if (!source.start()) {
+        return Result::start_failed;
+    }
+    int next_sync = sync_interval_us, next_report = progress_interval_us;
+    int last_imu = -1;
+    bool ok = true;
+    Sample sample{};
+    while (ok) {
+        sample = source.next();
+        if (sample.kind == Kind::end || sample.kind == Kind::fault) {
             break;
         }
-        if (elapsed_us == ppg_count * ppg_period_us) {
-            if (fprintf(ppg.stream, "%d,%d,%d,%d,0\n", ppg_count, elapsed_us, 50000 + ppg_count,
-                        90000 + ppg_count) < 0) {
-                return false;
-            }
-            ++ppg_count;
+        const auto before = source.now_us();
+        if (sample.kind == Kind::ppg) {
+            ok = fprintf(ppg.stream, "%d,%d,%d,%d,0\n", sample.seq, sample.us, 50000 + sample.seq,
+                         90000 + sample.seq) >= 0;
+            ++stats.ppg;
+        } else {
+            const bool gap = last_imu >= 0 && sample.us - last_imu > imu_period * 3 / 2;
+            stats.gaps += gap;
+            last_imu = sample.us;
+            ok = fprintf(imu.stream, "%d,%d,%d,%d,%d,%d\n", sample.seq, sample.us, sample.x,
+                         sample.y, sample.z, int(gap)) >= 0;
+            ++stats.imu;
         }
-        if (elapsed_us == imu_count * imu_period_us) {
-            if (fprintf(imu.stream, "%d,%d,%d,%d,16384,0,0,0,0\n", imu_count, elapsed_us, imu_count,
-                        -imu_count) < 0) {
-                return false;
-            }
-            ++imu_count;
+        if (sample.us >= next_sync) {
+            ok = ok && ppg.sync() && imu.sync();
+            next_sync += sync_interval_us;
+        }
+        stats.max_write_us = std::max(stats.max_write_us, int(source.now_us() - before));
+        if (sample.us >= next_report) {
+            source.counters(stats);
+            printf("%ds | PPG %d | IMU %d | dropped %d | gaps %d | max write %d us\n",
+                   next_report / second_us, stats.ppg, stats.imu,
+                   stats.dropped_ppg + stats.dropped_imu, stats.gaps, stats.max_write_us);
+            next_report += progress_interval_us;
         }
     }
-    if (!ppg.finish() || !imu.finish()) {
-        return false;
+    source.stop();
+    source.counters(stats);
+    if (!ok || !ppg.finish() || !imu.finish()) {
+        return Result::storage;
     }
-    fprintf(events.stream, "%d,stop,synthetic\n", duration_us);
-    if (!events.finish()) {
-        return false;
+    const bool complete = sample.kind == Kind::end && stats.imu > 0;
+    if (fprintf(events.stream, "%d,dropped_ppg,%d\n%d,dropped_imu,%d\n%d,%s,0\n", sample.us,
+                stats.dropped_ppg, sample.us, stats.dropped_imu, sample.us,
+                complete ? "stop" : "imu_error") < 0 ||
+        !events.finish()) {
+        return Result::storage;
     }
     File summary(dir + "/summary.json");
-    return summary.stream &&
-           fprintf(summary.stream, R"({"ppg":%d,"imu":%d,"max_lateness_us":%lld,"complete":true})",
-                   ppg_count, imu_count, max_lag_us) > 0 &&
-           summary.finish();
+    if (!summary.stream ||
+        fprintf(
+            summary.stream,
+            R"({"ppg":%d,"imu":%d,"dropped_ppg":%d,"dropped_imu":%d,"imu_gaps":%d,"max_write_us":%d,"complete":%s})",
+            stats.ppg, stats.imu, stats.dropped_ppg, stats.dropped_imu, stats.gaps,
+            stats.max_write_us, complete ? "true" : "false") < 0 ||
+        !summary.finish()) {
+        return Result::storage;
+    }
+    return complete ? Result::complete : Result::acquisition;
 }
 } // namespace logger

@@ -1,8 +1,13 @@
 #include "bsp.hpp"
-
-// Accelerate the single-threaded desktop test with a virtual clock.
-namespace bsp {
-static int64_t clock_us;
-int64_t now_us() { return clock_us; }
-void wait_until(int64_t deadline_us) { clock_us = deadline_us; }
+logger::Sample bsp::Fixture::next() {
+    using namespace logger;
+    const int optical = ppg * ppg_period, motion = imu * imu_period;
+    if (optical >= duration_us && motion >= duration_us) {
+        return {Kind::end, 0, duration_us};
+    }
+    if (optical <= motion) {
+        return {Kind::ppg, ppg++, optical};
+    }
+    const int n = imu++;
+    return {Kind::imu, n, motion, int16_t(n), int16_t(-n), 8192};
 }
