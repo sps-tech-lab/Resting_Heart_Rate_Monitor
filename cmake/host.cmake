@@ -1,5 +1,6 @@
 add_library(host_logger src/logger/logger.cpp platforms/host/bsp/bsp.cpp)
 target_include_directories(host_logger PUBLIC src/logger platforms/host/bsp)
+target_compile_definitions(host_logger PRIVATE LOGGER_VERSION="${PROJECT_VER}")
 target_compile_features(host_logger PUBLIC cxx_std_17)
 target_compile_options(host_logger PRIVATE -Wall -Wextra)
 add_executable(logger_host app/host.cpp)

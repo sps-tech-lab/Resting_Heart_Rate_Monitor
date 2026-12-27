@@ -21,8 +21,15 @@ struct Stats {
     int ppg = 0, imu = 0, dropped_ppg = 0, dropped_imu = 0, gaps = 0, max_write_us = 0;
 };
 
+struct AccelerometerCalibration {
+    const char *source;
+    double bias_counts[3];
+    double counts_per_g[3];
+};
+
 class Source {
   public:
+    virtual const AccelerometerCalibration *calibration() const { return nullptr; }
     virtual bool live() const = 0;
     virtual bool start() = 0;
     virtual Sample next() = 0;

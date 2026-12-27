@@ -3,6 +3,11 @@
 
 class Faults : public bsp::Fixture {
   public:
+    const logger::AccelerometerCalibration *calibration() const override {
+        static constexpr logger::AccelerometerCalibration test{
+            "fixture", {-1.5, 2, 3}, {8100, 8200, 8300}};
+        return &test;
+    }
     bool stopped = false;
     logger::Sample next() override {
         auto s = bsp::Fixture::next();

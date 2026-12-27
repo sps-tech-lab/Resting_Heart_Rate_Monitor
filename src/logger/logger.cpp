@@ -35,6 +35,19 @@ struct File {
     }
 };
 
+bool write_calibration(FILE *stream, const AccelerometerCalibration *cal) {
+    if (!cal) {
+        return fputs("null", stream) >= 0;
+    }
+    const auto &bias = cal->bias_counts;
+    const auto &scale = cal->counts_per_g;
+    return fprintf(stream,
+                   R"({"source":"%s","axes":["x","y","z"],"bias_counts":[%.17g,%.17g,%.17g],)"
+                   R"("counts_per_g":[%.17g,%.17g,%.17g],"applied":false,)"
+                   R"("formula":"corrected_g = (raw_counts - bias_counts) / counts_per_g"})",
+                   cal->source, bias[0], bias[1], bias[2], scale[0], scale[1], scale[2]) >= 0;
+}
+
 } // namespace
 
 Result record(const std::string &root, Source &source, Stats &stats) {
@@ -54,10 +67,12 @@ Result record(const std::string &root, Source &source, Stats &stats) {
     if (!meta.stream ||
         fprintf(
             meta.stream,
-            R"({"schema":2,"firmware":"0.2.0","utc":null,"duration_us":%d,"ppg":{"source":"synthetic","hz":%d,"clock":"scheduled_us"},"imu":{"source":"%s","clock":"%s","nominal_hz":%.1f,"counts_per_g":8192,"range_g":4,"gyro":false}})",
-            duration_us, second_us / ppg_period, source.live() ? "QMI8658" : "fixture",
+            R"({"schema":2,"firmware":"%s","utc":null,"duration_us":%d,"ppg":{"source":"synthetic","hz":%d,"clock":"scheduled_us"},"imu":{"source":"%s","clock":"%s","nominal_hz":%.1f,"counts_per_g":8192,"range_g":4,"gyro":false,"calibration":)",
+            LOGGER_VERSION, duration_us, second_us / ppg_period,
+            source.live() ? "QMI8658" : "fixture",
             source.live() ? "read_complete_us" : "scheduled_us",
             double(second_us) / imu_period) < 0 ||
+        !write_calibration(meta.stream, source.calibration()) || fputs("}}", meta.stream) < 0 ||
         !meta.finish()) {
         return Result::storage;
     }

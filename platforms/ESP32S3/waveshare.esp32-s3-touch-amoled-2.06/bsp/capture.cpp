@@ -1,4 +1,5 @@
 #include "bsp.hpp"
+#include "imu_calibration.hpp"
 #include "screen.hpp"
 #include "driver/i2c_master.h"
 #include "esp_timer.h"
@@ -132,6 +133,7 @@ class Capture final : public Source {
     }
 
   public:
+    const AccelerometerCalibration *calibration() const override { return &imu_calibration; }
     bool live() const override { return true; }
     int64_t now_us() const override { return esp_timer_get_time(); }
     bool start() override {
