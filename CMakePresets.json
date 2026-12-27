@@ -1,0 +1,21 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "host",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/host",
+      "cacheVariables": {"LOGGER_HOST": "ON", "CMAKE_BUILD_TYPE": "Debug"}
+    },
+    {
+      "name": "idf-base",
+      "hidden": true,
+      "environment": {"IDF_COMPONENT_MANAGER": "0"},
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/esp32s3",
+      "cacheVariables": {"CMAKE_EXPORT_COMPILE_COMMANDS": "ON", "PRJ_BOARD": "waveshare.esp32-s3-touch-amoled-2.06"}
+    }
+  ],
+  "buildPresets": [{"name": "host", "configurePreset": "host"}],
+  "testPresets": [{"name": "host", "configurePreset": "host", "output": {"outputOnFailure": true}}]
+}

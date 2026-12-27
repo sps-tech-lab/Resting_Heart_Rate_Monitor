@@ -1,0 +1,13 @@
+build/
+cmake-build-*/
+.idea/
+CMakeUserPresets.json
+
+logs/
+session_*/
+
+.DS_Store
+__pycache__/
+*.pyc
+
+/docs/img/
