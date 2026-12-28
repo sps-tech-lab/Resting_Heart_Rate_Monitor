@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-set(PROJECT_VER "0.3.0")
+set(PROJECT_VER "0.3.1")
 option(LOGGER_HOST "Build the accelerated desktop logger" OFF)
 if(LOGGER_HOST)
     project(rest_logger_host VERSION ${PROJECT_VER} LANGUAGES CXX)

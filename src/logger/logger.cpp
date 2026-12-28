@@ -67,9 +67,8 @@ Result record(const std::string &root, Source &source, Stats &stats) {
     if (!meta.stream ||
         fprintf(
             meta.stream,
-            R"({"schema":2,"firmware":"%s","utc":null,"duration_us":%d,"ppg":{"source":"synthetic","hz":%d,"clock":"scheduled_us"},"imu":{"source":"%s","clock":"%s","nominal_hz":%.1f,"counts_per_g":8192,"range_g":4,"gyro":false,"calibration":)",
-            LOGGER_VERSION, duration_us, second_us / ppg_period,
-            source.live() ? "QMI8658" : "fixture",
+            R"({"schema":2,"firmware":"%s","utc":null,"duration_us":null,"ppg":{"source":"synthetic","hz":%d,"clock":"scheduled_us"},"imu":{"source":"%s","clock":"%s","nominal_hz":%.1f,"counts_per_g":8192,"range_g":4,"gyro":false,"calibration":)",
+            LOGGER_VERSION, second_us / ppg_period, source.live() ? "QMI8658" : "fixture",
             source.live() ? "read_complete_us" : "scheduled_us",
             double(second_us) / imu_period) < 0 ||
         !write_calibration(meta.stream, source.calibration()) || fputs("}}", meta.stream) < 0 ||
@@ -91,8 +90,8 @@ Result record(const std::string &root, Source &source, Stats &stats) {
     if (!source.start()) {
         return Result::start_failed;
     }
-    int next_sync = sync_interval_us, next_report = progress_interval_us;
-    int last_imu = -1;
+    long long next_sync = sync_interval_us, next_report = progress_interval_us;
+    long long last_imu = -1;
     bool ok = true;
     Sample sample{};
     while (ok) {
@@ -101,26 +100,28 @@ Result record(const std::string &root, Source &source, Stats &stats) {
             break;
         }
         const auto before = source.now_us();
-        if (sample.kind == Kind::ppg) {
-            ok = fprintf(ppg.stream, "%d,%d,%d,%d,0\n", sample.seq, sample.us, 50000 + sample.seq,
+        if (sample.kind == Kind::mark) {
+            ok = fprintf(events.stream, "%lld,wrist_check,%d\n", sample.us, sample.seq) >= 0;
+        } else if (sample.kind == Kind::ppg) {
+            ok = fprintf(ppg.stream, "%d,%lld,%d,%d,0\n", sample.seq, sample.us, 50000 + sample.seq,
                          90000 + sample.seq) >= 0;
             ++stats.ppg;
         } else {
             const bool gap = last_imu >= 0 && sample.us - last_imu > imu_period * 3 / 2;
             stats.gaps += gap;
             last_imu = sample.us;
-            ok = fprintf(imu.stream, "%d,%d,%d,%d,%d,%d\n", sample.seq, sample.us, sample.x,
+            ok = fprintf(imu.stream, "%d,%lld,%d,%d,%d,%d\n", sample.seq, sample.us, sample.x,
                          sample.y, sample.z, int(gap)) >= 0;
             ++stats.imu;
         }
         if (sample.us >= next_sync) {
-            ok = ok && ppg.sync() && imu.sync();
+            ok = ok && ppg.sync() && imu.sync() && events.sync();
             next_sync += sync_interval_us;
         }
         stats.max_write_us = std::max(stats.max_write_us, int(source.now_us() - before));
         if (sample.us >= next_report) {
             source.counters(stats);
-            printf("%ds | PPG %d | IMU %d | dropped %d | gaps %d | max write %d us\n",
+            printf("%llds | PPG %d | IMU %d | dropped %d | gaps %d | max write %d us\n",
                    next_report / second_us, stats.ppg, stats.imu,
                    stats.dropped_ppg + stats.dropped_imu, stats.gaps, stats.max_write_us);
             next_report += progress_interval_us;
@@ -132,7 +133,7 @@ Result record(const std::string &root, Source &source, Stats &stats) {
         return Result::storage;
     }
     const bool complete = sample.kind == Kind::end && stats.imu > 0;
-    if (fprintf(events.stream, "%d,dropped_ppg,%d\n%d,dropped_imu,%d\n%d,%s,0\n", sample.us,
+    if (fprintf(events.stream, "%lld,dropped_ppg,%d\n%lld,dropped_imu,%d\n%lld,%s,0\n", sample.us,
                 stats.dropped_ppg, sample.us, stats.dropped_imu, sample.us,
                 complete ? "stop" : "imu_error") < 0 ||
         !events.finish()) {
@@ -142,8 +143,8 @@ Result record(const std::string &root, Source &source, Stats &stats) {
     if (!summary.stream ||
         fprintf(
             summary.stream,
-            R"({"ppg":%d,"imu":%d,"dropped_ppg":%d,"dropped_imu":%d,"imu_gaps":%d,"max_write_us":%d,"complete":%s})",
-            stats.ppg, stats.imu, stats.dropped_ppg, stats.dropped_imu, stats.gaps,
+            R"({"duration_us":%lld,"ppg":%d,"imu":%d,"dropped_ppg":%d,"dropped_imu":%d,"imu_gaps":%d,"max_write_us":%d,"complete":%s})",
+            sample.us, stats.ppg, stats.imu, stats.dropped_ppg, stats.dropped_imu, stats.gaps,
             stats.max_write_us, complete ? "true" : "false") < 0 ||
         !summary.finish()) {
         return Result::storage;

@@ -17,10 +17,15 @@ def verify(folder):
     check(meta["ppg"]["source"] == "synthetic", "Unexpected PPG source")
     check(meta["imu"]["source"] in ("fixture", "QMI8658"), "Unknown IMU source")
     fixture = meta["imu"]["source"] == "fixture"
-    duration = meta["duration_us"]
-    check(duration == 300_000_000, "Unexpected session duration")
+    duration = summary.get("duration_us", meta["duration_us"])
+    check(duration > 0, "Invalid duration")
     events = (folder / "events.csv").read_text().splitlines()
-    check(events == ["t_us,event,value", "0,start,2",
+    marks = [row for row in events if ",wrist_check," in row]
+    for i, row in enumerate(marks, 1):
+        t, _, n = row.split(",")
+        check(0 <= int(t) < duration and int(n) == i, "Invalid wrist marker")
+    print(f"Duration: {duration/1e6:.2f} s, wrist markers: {len(marks)}")
+    check(events == ["t_us,event,value", "0,start,2", *marks,
                      f"{duration},dropped_ppg,{summary['dropped_ppg']}",
                      f"{duration},dropped_imu,{summary['dropped_imu']}",
                      f"{duration},stop,0"], "Invalid session events")
@@ -49,7 +54,8 @@ def verify(folder):
         check(count == summary[name] and count > 0, name + " count")
         check(last_seq+1 <= count+drops, name + " unreported sequence gaps")
         if name == "ppg" or fixture:
-            check(count+drops == (30000 if name == "ppg" else 18750), name + " missing samples")
+            period = 10000 if name == "ppg" else 16000
+            check(count+drops == (duration+period-1)//period, name + " missing samples")
         if name == "imu":
             check(gaps == summary["imu_gaps"], "IMU gap count")
         print(f"{name}: {count} rows, {count*1e6/duration:.2f} Hz written, {drops} dropped")

@@ -1,6 +1,7 @@
 #include "bsp.hpp"
 logger::Sample bsp::Fixture::next() {
     using namespace logger;
+    constexpr int duration_us = 300000000;
     const int optical = ppg * ppg_period, motion = imu * imu_period;
     if (optical >= duration_us && motion >= duration_us) {
         return {Kind::end, 0, duration_us};

@@ -19,7 +19,7 @@ spi_device_handle_t panel;
 uint16_t *frame, *stripe;
 QueueHandle_t mailbox;
 
-// CO5300 uses an 8-bit opcode followed by a 24-bit address (00, register, 00).
+// CO5300 uses an 8-bit opcode followed by a 24-bit address (00, register, 00)
 bool transmit(uint8_t reg, const void *data = nullptr, int size = 0) {
     spi_transaction_t tx{};
     const bool pixels = reg == 0x2c;

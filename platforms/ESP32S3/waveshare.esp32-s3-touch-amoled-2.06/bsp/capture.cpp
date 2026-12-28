@@ -2,11 +2,14 @@
 #include "imu_calibration.hpp"
 #include "screen.hpp"
 #include "driver/i2c_master.h"
+#include "driver/gpio.h"
+#include "button.hpp"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 
@@ -14,7 +17,7 @@ namespace bsp {
 namespace {
 using namespace logger;
 i2c_master_bus_handle_t bus;
-i2c_master_dev_handle_t imu, pmu;
+i2c_master_dev_handle_t imu, pmu, touch;
 Status status;
 
 bool attach(uint8_t address, i2c_master_dev_handle_t &device) {
@@ -41,7 +44,7 @@ void battery() {
     uint8_t flags, charge, percent;
     status.battery = -1;
     status.charging = false;
-    // AXP2101 status 1/2 and fuel gauge. Leave rail and charging settings untouched.
+    // AXP2101 status 1/2 and fuel gauge. Leave rail and charging settings untouched
     if (pmu && read_reg(pmu, 0, &flags) && (flags & 8) && read_reg(pmu, 0xa4, &percent) &&
         percent <= 100) {
         status.battery = percent;
@@ -50,6 +53,19 @@ void battery() {
 }
 
 int16_t axis(const uint8_t *raw) { return int16_t(raw[0] | (uint16_t(raw[1]) << 8)); }
+
+// FT3168 TD_STATUS followed by the first X/Y coordinates
+bool stop_touch() {
+    uint8_t point[5];
+    if (!touch || !read_reg(touch, 0x02, point, sizeof point) || (point[0] & 15) != 1 ||
+        (point[1] >> 6) == 1) {
+        return false;
+    }
+    const int x = ((point[1] & 15) << 8) | point[2];
+    const int y = ((point[3] & 15) << 8) | point[4];
+    return x >= stop_left && x < stop_left + stop_width && y >= stop_top &&
+           y < stop_top + stop_height;
+}
 
 class Capture final : public Source {
     QueueHandle_t queue = nullptr;
@@ -68,22 +84,40 @@ class Capture final : public Source {
     }
 
     void run() {
-        int ppg = 0, motion = 0, last = 0, first = -1;
-        int refresh = 0, next_battery = 5000000;
+        int ppg = 0, motion = 0;
+        long long last = 0, first = -1, next_input = 0, next_ppg = 0;
+        Button key, screen;
+        long long elapsed = 0;
+        long long refresh = 0, next_battery = 5000000;
         status.state = State::recording;
-        // Discard any reading pending while the SD card was mounting.
+        // Discard any reading pending while the SD card was mounting
         uint8_t raw[6], ready;
         bool healthy = read_reg(imu, 0x2e, &ready) && read_reg(imu, 0x35, raw, 6);
         const auto start = now_us();
         while (healthy && !cancel) {
-            const int t = int(now_us() - start);
-            while (ppg * ppg_period <= t && ppg * ppg_period < duration_us) {
-                send({Kind::ppg, ppg, ppg * ppg_period});
-                ++ppg;
+            elapsed = now_us() - start;
+            const auto t = elapsed;
+            while (next_ppg < t) {
+                send({Kind::ppg, ppg++, next_ppg});
+                next_ppg += ppg_period;
             }
-            if (t >= duration_us) {
-                healthy = t - last <= 250000;
-                break;
+            if (t >= next_input) {
+                const auto action = key.poll(!gpio_get_level(GPIO_NUM_0), t);
+                const auto tap = screen.poll(stop_touch(), t);
+                if (action == Button::stop || tap == Button::stop) {
+                    break;
+                }
+                if (action == Button::mark) {
+                    Sample marker{Kind::mark, status.marks + 1, t};
+                    if (xQueueSend(queue, &marker, 0) == pdTRUE) {
+                        ++status.marks;
+                        refresh = t;
+                    } else {
+                        puts("Marker skipped: queue full");
+                    }
+                }
+                status.held_percent = std::max(key.progress(t), screen.progress(t));
+                next_input = t + 25000;
             }
             if (!read_reg(imu, 0x2e, &ready) || t - last > 250000) {
                 healthy = false;
@@ -94,13 +128,11 @@ class Capture final : public Source {
                     healthy = false;
                     break;
                 }
-                last = int(now_us() - start);
-                if (last < duration_us) {
-                    if (first < 0) {
-                        first = last;
-                    }
-                    send({Kind::imu, motion++, last, axis(raw), axis(raw + 2), axis(raw + 4)});
+                last = now_us() - start;
+                if (first < 0) {
+                    first = last;
                 }
+                send({Kind::imu, motion++, last, axis(raw), axis(raw + 2), axis(raw + 4)});
             }
             if (t >= next_battery) {
                 battery();
@@ -119,11 +151,10 @@ class Capture final : public Source {
         }
         if (!cancel) {
             status.state = State::saving;
-            status.seconds = healthy ? duration_seconds : int((now_us() - start) / 1000000);
+            status.seconds = int(elapsed / 1000000);
             status.drops = lost_ppg + lost_imu;
             publish(status);
-            Sample end{healthy ? Kind::end : Kind::fault, 0,
-                       healthy ? duration_us : int(now_us() - start)};
+            Sample end{healthy ? Kind::end : Kind::fault, 0, elapsed};
             while (!cancel && xQueueSend(queue, &end, pdMS_TO_TICKS(20)) != pdTRUE) {
             }
         }
@@ -184,6 +215,12 @@ bool init_sensors() {
     if (i2c_new_master_bus(&config, &bus) != ESP_OK) {
         return false;
     }
+    // Key1 (BOOT) is active low with an external pull-up. Leave PWR alone
+    if (gpio_set_direction(GPIO_NUM_0, GPIO_MODE_INPUT) != ESP_OK) {
+        return false;
+    }
+    status.touch = attach(0x38, touch);
+    printf("Stop inputs: BOOT%s\n", status.touch ? " and FT3168" : "");
     attach(0x34, pmu);
     battery();
     publish(status);
@@ -195,7 +232,7 @@ bool init_sensors() {
         if (read_reg(imu, 0, &id) && id == 0x05 && read_reg(imu, 1, &revision)) {
             printf("QMI8658 @ 0x%02x ID %02x rev %02x | battery %d%%\n", addr, id, revision,
                    status.battery);
-            // Standby, address auto-increment, +/-4 g at 62.5 Hz, accelerometer only.
+            // Standby, address auto-increment, +/-4 g at 62.5 Hz, accelerometer only
             return configure(0x08, 0) && configure(0x02, 0x40) && configure(0x03, 0x17) &&
                    configure(0x08, 1);
         }

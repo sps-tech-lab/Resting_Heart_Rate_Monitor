@@ -35,9 +35,10 @@ struct Canvas {
     void text(int x, int y, const char *str, int color, Align align = left, bool large = false) {
         const auto *font = glyphs + (large ? 95 : 0);
         int base = large ? 48 : 32;
+        const auto scale = [large](int n) { return large ? n * 3 / 4 : n; };
         int span = 0;
         for (auto p = str; *p; ++p) {
-            span += font[*p - base].advance;
+            span += scale(font[*p - base].advance);
         }
         if (align == center) {
             x -= span / 2;
@@ -47,13 +48,16 @@ struct Canvas {
         }
         for (; *str; ++str) {
             const auto &g = font[*str - base];
-            for (int i = 0; i < g.width * g.height; ++i) {
-                int a = (coverage[g.offset + i / 2] >> (i % 2 ? 0 : 4)) & 15;
-                if (a) {
-                    pixel(x + g.left + i % g.width, y + g.top + i / g.width, color, a);
+            for (int j = 0; j < scale(g.height); ++j) {
+                for (int i = 0; i < scale(g.width); ++i) {
+                    int k = large ? (j * 4 / 3) * g.width + i * 4 / 3 : j * g.width + i;
+                    int alpha = (coverage[g.offset + k / 2] >> (k % 2 ? 0 : 4)) & 15;
+                    if (alpha) {
+                        pixel(x + scale(g.left) + i, y + scale(g.top) + j, color, alpha);
+                    }
                 }
             }
-            x += g.advance;
+            x += scale(g.advance);
         }
     }
 };
@@ -86,33 +90,33 @@ void draw(uint16_t *pixels, const Status &s, bool blink) {
     if (s.battery > 0) {
         c.box(333, 42, (30 * s.battery + 99) / 100, 14, 0, s.battery < 15 ? red : mint);
     }
-    snprintf(buf, sizeof buf, "%02d:%02d", s.seconds / 60, s.seconds % 60);
-    c.text(205, 166, buf, white, Canvas::center, true);
-    int left = logger::duration_seconds - s.seconds;
-    snprintf(buf, sizeof buf, "%02d:%02d remaining", left / 60, left % 60);
-    c.text(205, 206,
-           failed                     ? s.error
-           : done                     ? "Safe to remove SD"
-           : recording                ? buf
-           : s.state == State::saving ? "Closing files"
-                                      : "Checking hardware",
-           failed ? red
-           : done ? mint
-                  : gray,
-           Canvas::center);
-    c.box(32, 230, 346, 10, 4, 0x223038);
-    int length = 346 * s.seconds / logger::duration_seconds;
-    c.box(32, 230, length, 10, std::min(4, length / 2), failed ? red : mint);
-    c.text(34, 302, "IMU", white);
-    c.text(34, 367, "PPG", white);
-    c.box(111, 276, 81, 33, 9, 0x0b332c);
-    c.box(111, 341, 81, 33, 9, 0x36290e);
-    c.text(152, 300, s.imu_tenths ? "LIVE" : "--", mint, Canvas::center);
-    c.text(152, 365, "SIM", amber, Canvas::center);
+    snprintf(buf, sizeof buf, "%02d:%02d:%02d", s.seconds / 3600, (s.seconds / 60) % 60,
+             s.seconds % 60);
+    c.text(205, 151, buf, white, Canvas::center, true);
+    snprintf(buf, sizeof buf, "Tap BOOT to mark  /  %d", s.marks);
+    const char *subtitle = failed                     ? s.error
+                           : done                     ? "Safe to remove SD"
+                           : recording                ? buf
+                           : s.state == State::saving ? "Closing files"
+                                                      : "Checking hardware";
+    c.text(205, 198, subtitle, failed ? red : done ? mint : gray, Canvas::center);
+    c.box(34, 218, 342, 2, 0, 0x233039);
+    c.text(40, 252, "IMU", white);
+    c.text(40, 293, "PPG", white);
+    c.text(135, 252, s.imu_tenths ? "LIVE" : "--", mint);
+    c.text(135, 293, "SIM", amber);
     snprintf(buf, sizeof buf, "%d.%d Hz", s.imu_tenths / 10, s.imu_tenths % 10);
-    c.text(375, 303, s.imu_tenths ? buf : "-- Hz", white, Canvas::right);
+    c.text(370, 252, s.imu_tenths ? buf : "-- Hz", white, Canvas::right);
     snprintf(buf, sizeof buf, "%d Hz", 1000000 / logger::ppg_period);
-    c.text(375, 368, buf, white, Canvas::right);
+    c.text(370, 293, buf, white, Canvas::right);
+    if (recording) {
+        c.box(stop_left, stop_top, stop_width, stop_height, 25, 0x49151d);
+        c.text(205, 363, s.touch ? "Hold STOP  2s" : "Hold BOOT  2s", 0xff969b, Canvas::center);
+        c.box(stop_left + 24, stop_top + 55, (stop_width - 48) * s.held_percent / 100, 5, 2, red);
+    } else {
+        snprintf(buf, sizeof buf, "%d marks", s.marks);
+        c.text(205, 363, buf, gray, Canvas::center);
+    }
     c.box(34, 406, 342, 2, 0, 0x233039);
     if (recording) {
         for (int i = 0; i <= 18; ++i) {

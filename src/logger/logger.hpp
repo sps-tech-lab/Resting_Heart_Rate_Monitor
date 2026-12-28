@@ -6,15 +6,14 @@
 #include <string>
 
 namespace logger {
-inline constexpr int duration_seconds = 300;
-inline constexpr int duration_us = duration_seconds * 1000000;
 inline constexpr int ppg_period = 10000;
 inline constexpr int imu_period = 16000;
 
-enum class Kind { ppg, imu, end, fault };
+enum class Kind { ppg, imu, mark, end, fault };
 struct Sample {
     Kind kind;
-    int seq, us;
+    int seq;
+    long long us;
     int16_t x = 0, y = 0, z = 0;
 };
 struct Stats {

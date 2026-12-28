@@ -16,8 +16,8 @@ source "$IDF_PATH/export.sh" >/dev/null
 build_dir=build/watch
 if [[ "$1" == flash ]]; then
     export ESPBAUD=460800
-    # Configure explicitly so Ninja never loops on CMake regeneration.
-    # Keep this cache separate from CLion's build/esp32s3.
+    # Configure explicitly so Ninja never loops on CMake regeneration
+    # Keep this cache separate from CLion's build/esp32s3
     export IDF_COMPONENT_MANAGER=0
     cmake --preset esp32s3 -B "$build_dir" -DCMAKE_SUPPRESS_REGENERATION=ON
     cmake --build "$build_dir" --target flash

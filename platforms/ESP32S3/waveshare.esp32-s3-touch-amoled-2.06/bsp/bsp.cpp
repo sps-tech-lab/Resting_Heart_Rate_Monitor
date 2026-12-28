@@ -10,12 +10,12 @@
 namespace bsp {
 static sdmmc_card_t *card;
 bool mount() {
-    // Allow USB Serial/JTAG to reconnect after the flash reset.
+    // Allow USB Serial/JTAG to reconnect after the flash reset
     vTaskDelay(pdMS_TO_TICKS(3000));
     printf("Rest logger | USB Serial/JTAG | PSRAM %u MiB\n",
            static_cast<unsigned>(esp_psram_get_size() >> 20));
-    // J4 VDD is on VCC3V3 (AXP2101 DCDC1), shared with U2.
-    // R3-R6 provide external pull-ups. Leave D3/GPIO17 high for SD mode.
+    // J4 VDD is on VCC3V3 (AXP2101 DCDC1), shared with U2
+    // R3-R6 provide external pull-ups. Leave D3/GPIO17 high for SD mode
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.max_freq_khz = SDMMC_FREQ_DEFAULT;
     sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();

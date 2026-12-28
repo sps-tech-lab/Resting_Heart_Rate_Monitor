@@ -21,7 +21,7 @@ extern "C" void app_main() {
         return;
     }
     logger::Stats stats;
-    printf("Starting %d-second session | IMU live | PPG simulated\n", logger::duration_seconds);
+    puts("IMU live | PPG simulated");
     auto result = logger::record(bsp::mount_path, bsp::capture(), stats);
     printf("PPG %d | IMU %d | dropped %d | gaps %d | max write %d us\n", stats.ppg, stats.imu,
            stats.dropped_imu + stats.dropped_ppg, stats.gaps, stats.max_write_us);
