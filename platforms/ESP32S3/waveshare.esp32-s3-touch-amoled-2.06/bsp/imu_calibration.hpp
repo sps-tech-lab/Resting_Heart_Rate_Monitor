@@ -5,6 +5,7 @@
 #include "logger.hpp"
 
 namespace bsp {
+
 // Device-specific IMU calibration
 //  X, Y, Z
 inline constexpr logger::AccelerometerCalibration imu_calibration{

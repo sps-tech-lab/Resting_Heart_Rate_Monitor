@@ -20,12 +20,25 @@ def verify(folder):
     duration = summary.get("duration_us", meta["duration_us"])
     check(duration > 0, "Invalid duration")
     events = (folder / "events.csv").read_text().splitlines()
-    marks = [row for row in events if ",wrist_check," in row]
+    timeline = events[2:-3]
+    marks = []
+    previous = "--"
+    last = -1
+    for row in timeline:
+        t, event, value = row.split(",")
+        check(last <= int(t) < duration and int(t) >= 0, "Invalid event timestamp")
+        last = int(t)
+        if event == "wrist_check":
+            marks.append(row)
+        else:
+            check(event == "state" and value in ("ACTIVE", "REST", "WRIST UP", "--")
+                  and previous != value, "Invalid state transition")
+            previous = value
     for i, row in enumerate(marks, 1):
         t, _, n = row.split(",")
         check(0 <= int(t) < duration and int(n) == i, "Invalid wrist marker")
     print(f"Duration: {duration/1e6:.2f} s, wrist markers: {len(marks)}")
-    check(events == ["t_us,event,value", "0,start,2", *marks,
+    check(events == ["t_us,event,value", "0,start,2", *timeline,
                      f"{duration},dropped_ppg,{summary['dropped_ppg']}",
                      f"{duration},dropped_imu,{summary['dropped_imu']}",
                      f"{duration},stop,0"], "Invalid session events")

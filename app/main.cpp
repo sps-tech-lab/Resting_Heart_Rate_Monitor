@@ -20,6 +20,7 @@ extern "C" void app_main() {
         bsp::finish("SD mount failed");
         return;
     }
+    bsp::wait_for_start();
     logger::Stats stats;
     puts("IMU live | PPG simulated");
     auto result = logger::record(bsp::mount_path, bsp::capture(), stats);

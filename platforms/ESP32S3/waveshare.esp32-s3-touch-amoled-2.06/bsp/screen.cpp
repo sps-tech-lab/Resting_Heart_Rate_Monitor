@@ -1,3 +1,4 @@
+#include "protocol.hpp"
 #include "screen.hpp"
 #include "logger.hpp"
 #include <algorithm>
@@ -6,6 +7,7 @@
 
 namespace bsp {
 namespace {
+
 #include "font.inc"
 constexpr int white = 0xf4f8fa, mint = 0x51ebc0, red = 0xff5058, amber = 0xffc568, gray = 0xadbac5,
               blue = 0x60afff;
@@ -32,10 +34,13 @@ struct Canvas {
         }
     }
     enum Align { left, center, right };
-    void text(int x, int y, const char *str, int color, Align align = left, bool large = false) {
+    void text(int x, int y, const char *str, int color, Align align = left, bool large = false,
+              bool prompt = false) {
         const auto *font = glyphs + (large ? 95 : 0);
         int base = large ? 48 : 32;
-        const auto scale = [large](int n) { return large ? n * 3 / 4 : n; };
+        const auto scale = [large, prompt](int n) {
+            return large ? n * 3 / 4 : prompt ? n * 3 / 2 : n;
+        };
         int span = 0;
         for (auto p = str; *p; ++p) {
             span += scale(font[*p - base].advance);
@@ -50,7 +55,9 @@ struct Canvas {
             const auto &g = font[*str - base];
             for (int j = 0; j < scale(g.height); ++j) {
                 for (int i = 0; i < scale(g.width); ++i) {
-                    int k = large ? (j * 4 / 3) * g.width + i * 4 / 3 : j * g.width + i;
+                    int k = large    ? (j * 4 / 3) * g.width + i * 4 / 3
+                            : prompt ? (j * 2 / 3) * g.width + i * 2 / 3
+                                     : j * g.width + i;
                     int alpha = (coverage[g.offset + k / 2] >> (k % 2 ? 0 : 4)) & 15;
                     if (alpha) {
                         pixel(x + scale(g.left) + i, y + scale(g.top) + j, color, alpha);
@@ -66,10 +73,12 @@ struct Canvas {
 void draw(uint16_t *pixels, const Status &s, bool blink) {
     memset(pixels, 0, width * height * sizeof(*pixels));
     Canvas c{pixels};
+    const bool ready = s.state == State::ready;
     const bool recording = s.state == State::recording;
     const bool done = s.state == State::done;
     const bool failed = s.state == State::error;
     const char *title = recording                  ? "RECORDING"
+                        : ready                    ? "READY"
                         : done                     ? "COMPLETED"
                         : failed                   ? "ERROR"
                         : s.state == State::saving ? "SAVING"
@@ -95,6 +104,7 @@ void draw(uint16_t *pixels, const Status &s, bool blink) {
     c.text(205, 151, buf, white, Canvas::center, true);
     snprintf(buf, sizeof buf, "Tap BOOT to mark  /  %d", s.marks);
     const char *subtitle = failed                     ? s.error
+                           : ready                    ? "7 stages  /  14 minutes"
                            : done                     ? "Safe to remove SD"
                            : recording                ? buf
                            : s.state == State::saving ? "Closing files"
@@ -102,20 +112,33 @@ void draw(uint16_t *pixels, const Status &s, bool blink) {
     c.text(205, 198, subtitle, failed ? red : done ? mint : gray, Canvas::center);
     c.box(34, 218, 342, 2, 0, 0x233039);
     c.text(40, 252, "IMU", white);
-    c.text(40, 293, "PPG", white);
+    c.text(40, 293, recording ? s.prediction : "PPG", recording ? mint : white);
     c.text(135, 252, s.imu_tenths ? "LIVE" : "--", mint);
-    c.text(135, 293, "SIM", amber);
+    if (!recording) {
+        c.text(135, 293, "SIM", amber);
+    }
     snprintf(buf, sizeof buf, "%d.%d Hz", s.imu_tenths / 10, s.imu_tenths % 10);
     c.text(370, 252, s.imu_tenths ? buf : "-- Hz", white, Canvas::right);
     snprintf(buf, sizeof buf, "%d Hz", 1000000 / logger::ppg_period);
-    c.text(370, 293, buf, white, Canvas::right);
-    if (recording) {
-        c.box(stop_left, stop_top, stop_width, stop_height, 25, 0x49151d);
-        c.text(205, 363, s.touch ? "Hold STOP  2s" : "Hold BOOT  2s", 0xff969b, Canvas::center);
-        c.box(stop_left + 24, stop_top + 55, (stop_width - 48) * s.held_percent / 100, 5, 2, red);
+    c.text(370, 293, recording ? "PPG SIM" : buf, white, Canvas::right);
+    const int stage = stage_at(s.seconds);
+    if (ready) {
+        c.text(205, 363, "Tap BOOT to start", mint, Canvas::center, false, true);
+    } else if (recording && stage < stages) {
+        const int remaining = stage_seconds - s.seconds % stage_seconds;
+        snprintf(buf, sizeof buf, "Stage %d/%d    %d:%02d", stage + 1, stages, remaining / 60,
+                 remaining % 60);
+        c.text(205, 333, buf, gray, Canvas::center);
+        c.text(205, 379, activities[stage], amber, Canvas::center, false, true);
+    } else if (recording) {
+        c.text(205, 333, "Hold BOOT 2s to stop", gray, Canvas::center);
+        c.text(205, 379, "Stages complete", mint, Canvas::center, false, true);
     } else {
         snprintf(buf, sizeof buf, "%d marks", s.marks);
         c.text(205, 363, buf, gray, Canvas::center);
+    }
+    if (recording && s.held_percent) {
+        c.box(70, 392, 270 * s.held_percent / 100, 5, 2, red);
     }
     c.box(34, 406, 342, 2, 0, 0x233039);
     if (recording) {
@@ -124,10 +147,10 @@ void draw(uint16_t *pixels, const Status &s, bool blink) {
         }
     }
     c.text(recording ? 80 : 48, 450,
-           done        ? "SD SAFE"
-           : failed    ? "STOPPED"
-           : recording ? "SD OK"
-                       : "SD ...",
+           done                 ? "SD SAFE"
+           : failed             ? "STOPPED"
+           : recording || ready ? "SD OK"
+                                : "SD ...",
            failed ? red : mint);
     snprintf(buf, sizeof buf, "%d dropped", s.drops);
     c.text(360, 450, buf, s.drops ? amber : white, Canvas::right);

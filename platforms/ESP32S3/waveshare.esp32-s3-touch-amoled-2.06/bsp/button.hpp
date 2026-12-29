@@ -1,5 +1,10 @@
+//
+// Created by :: SPS :: on 27.12.2026
+//
 #pragma once
+
 namespace bsp {
+
 class Button {
     static constexpr long long hold_us = 2000000;
     long long down = -1;
@@ -30,4 +35,5 @@ class Button {
     }
     int progress(long long now) const { return down < 0 ? 0 : int((now - down) * 100 / hold_us); }
 };
+
 } // namespace bsp

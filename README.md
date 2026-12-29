@@ -29,6 +29,7 @@ cmake --preset host
 cmake --build --preset host
 ctest --preset host
 ```
+
 ## Flash and monitor
 
 * Set `esp32s3` preset
@@ -42,4 +43,30 @@ ls /dev/cu.*
 To attach during an existing run
 ```bash
 ./scripts/watch.sh monitor
+```
+
+## Dataset session list
+
+
+* Press BOOT to start recording
+* 2min - Sitting, arm relaxed
+* 2min - Deliberate wrist raises
+* 2min - Typing and mouse usage
+* 2min - Walking
+* 2min - Wrist raises while walking
+* 2min - Repetitive hand movements
+* 2min - Resting in bed
+* Hold BOOT to finish session
+
+
+## Set wirst-up marker
+
+```
+BOOT button short press
+```
+
+## Replay session on the host
+
+```bash
+./build/host/session_replay /path/to/session_imu_XX
 ```

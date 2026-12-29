@@ -1,4 +1,8 @@
+//
+// Created by :: SPS :: on 27.12.2026
+//
 #include "bsp.hpp"
+
 logger::Sample bsp::Fixture::next() {
     using namespace logger;
     constexpr int duration_us = 300000000;

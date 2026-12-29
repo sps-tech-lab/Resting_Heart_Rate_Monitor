@@ -1,3 +1,6 @@
+//
+// Created by :: SPS :: on 27.12.2026
+//
 #include "bsp.hpp"
 #include <string>
 
@@ -17,9 +20,16 @@ class Faults : public bsp::Fixture {
         if (s.us >= 100000) {
             return {logger::Kind::fault, 0, s.us};
         }
+        if (s.kind == logger::Kind::imu) {
+            s.prediction = s.seq < 4 ? motion::State::active : motion::State::wrist_up;
+        }
         return s;
     }
-    void counters(logger::Stats &stats) const override { stats.dropped_imu = 1; }
+    void counters(logger::Stats &stats) const override {
+        stats.dropped_imu = 1;
+        stats.imu_retries = 2;
+        stats.failed_register = 0x35;
+    }
     void stop() override { stopped = true; }
 };
 

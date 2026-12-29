@@ -1,3 +1,7 @@
+//
+// Created by :: SPS :: on 27.12.2026
+//
+#include "protocol.hpp"
 #include "bsp.hpp"
 #include "imu_calibration.hpp"
 #include "screen.hpp"
@@ -9,16 +13,35 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include <algorithm>
 #include <atomic>
 #include <cstdio>
 
 namespace bsp {
 namespace {
+
 using namespace logger;
 i2c_master_bus_handle_t bus;
-i2c_master_dev_handle_t imu, pmu, touch;
+i2c_master_dev_handle_t imu, pmu;
 Status status;
+std::atomic<int> retries{0};
+std::atomic<int> failed_register{-1};
+
+bool imu_read(uint8_t reg, uint8_t *data, size_t size = 1) {
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (attempt) {
+            ++retries;
+            vTaskDelay(1);
+        }
+        auto result = i2c_master_transmit_receive(imu, &reg, 1, data, size, 20);
+        if (result == ESP_OK) {
+            failed_register = -1;
+            return true;
+        }
+        failed_register = reg;
+        printf("IMU read 0x%02x attempt %d: %s\n", reg, attempt + 1, esp_err_to_name(result));
+    }
+    return false;
+}
 
 bool attach(uint8_t address, i2c_master_dev_handle_t &device) {
     i2c_device_config_t config{};
@@ -36,8 +59,42 @@ bool read_reg(i2c_master_dev_handle_t device, uint8_t reg, uint8_t *data, size_t
 bool configure(uint8_t reg, uint8_t value) {
     uint8_t bytes[] = {reg, value};
     uint8_t actual = 0;
-    return i2c_master_transmit(imu, bytes, 2, 30) == ESP_OK && read_reg(imu, reg, &actual) &&
-           actual == value;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (attempt) {
+            ++retries;
+            vTaskDelay(1);
+        }
+        if (i2c_master_transmit(imu, bytes, 2, 30) == ESP_OK && read_reg(imu, reg, &actual) &&
+            actual == value) {
+            return true;
+        }
+        printf("IMU configuration 0x%02x attempt %d failed\n", reg, attempt + 1);
+    }
+    return false;
+}
+
+constexpr auto motor = GPIO_NUM_18;
+bool motor_ready = false;
+
+bool init_motor() {
+    if (!pmu || gpio_set_level(motor, 0) != ESP_OK ||
+        gpio_set_direction(motor, GPIO_MODE_OUTPUT) != ESP_OK) {
+        return false;
+    }
+    // AXP2101 ALDO3 supplies the motor at 3 V
+    auto update = [](uint8_t reg, uint8_t mask, uint8_t value) {
+        uint8_t current;
+        if (!read_reg(pmu, reg, &current)) {
+            return false;
+        }
+        if ((current & mask) == value) {
+            return true;
+        }
+        uint8_t bytes[] = {reg, uint8_t((current & ~mask) | value)};
+        return i2c_master_transmit(pmu, bytes, 2, 30) == ESP_OK && read_reg(pmu, reg, &current) &&
+               (current & mask) == value;
+    };
+    return update(0x94, 0x1f, 25) && update(0x90, 4, 4);
 }
 
 void battery() {
@@ -54,20 +111,8 @@ void battery() {
 
 int16_t axis(const uint8_t *raw) { return int16_t(raw[0] | (uint16_t(raw[1]) << 8)); }
 
-// FT3168 TD_STATUS followed by the first X/Y coordinates
-bool stop_touch() {
-    uint8_t point[5];
-    if (!touch || !read_reg(touch, 0x02, point, sizeof point) || (point[0] & 15) != 1 ||
-        (point[1] >> 6) == 1) {
-        return false;
-    }
-    const int x = ((point[1] & 15) << 8) | point[2];
-    const int y = ((point[3] & 15) << 8) | point[4];
-    return x >= stop_left && x < stop_left + stop_width && y >= stop_top &&
-           y < stop_top + stop_height;
-}
-
 class Capture final : public Source {
+    motion::Detector detector;
     QueueHandle_t queue = nullptr;
     SemaphoreHandle_t stopped = nullptr;
     std::atomic<bool> cancel{false};
@@ -86,25 +131,39 @@ class Capture final : public Source {
     void run() {
         int ppg = 0, motion = 0;
         long long last = 0, first = -1, next_input = 0, next_ppg = 0;
-        Button key, screen;
+        Button key;
+        int stage = 0;
+        long long pulse_end = 0;
         long long elapsed = 0;
         long long refresh = 0, next_battery = 5000000;
         status.state = State::recording;
-        // Discard any reading pending while the SD card was mounting
+        // Discard any reading pending before the start tap
         uint8_t raw[6], ready;
-        bool healthy = read_reg(imu, 0x2e, &ready) && read_reg(imu, 0x35, raw, 6);
+        bool healthy = imu_read(0x2e, &ready) && imu_read(0x35, raw, 6);
         const auto start = now_us();
         while (healthy && !cancel) {
             elapsed = now_us() - start;
             const auto t = elapsed;
+            if (pulse_end && t >= pulse_end) {
+                gpio_set_level(motor, 0);
+                pulse_end = 0;
+            }
+            const int current = stage_at(int(t / 1000000));
+            if (current != stage) {
+                stage = current;
+                refresh = t;
+                if (motor_ready) {
+                    gpio_set_level(motor, 1);
+                    pulse_end = t + 150000;
+                }
+            }
             while (next_ppg < t) {
                 send({Kind::ppg, ppg++, next_ppg});
                 next_ppg += ppg_period;
             }
             if (t >= next_input) {
                 const auto action = key.poll(!gpio_get_level(GPIO_NUM_0), t);
-                const auto tap = screen.poll(stop_touch(), t);
-                if (action == Button::stop || tap == Button::stop) {
+                if (action == Button::stop) {
                     break;
                 }
                 if (action == Button::mark) {
@@ -116,15 +175,20 @@ class Capture final : public Source {
                         puts("Marker skipped: queue full");
                     }
                 }
-                status.held_percent = std::max(key.progress(t), screen.progress(t));
+                status.held_percent = key.progress(t);
                 next_input = t + 25000;
             }
-            if (!read_reg(imu, 0x2e, &ready) || t - last > 250000) {
+            if (!imu_read(0x2e, &ready)) {
+                healthy = false;
+                break;
+            }
+            if (now_us() - start - last > 250000) {
+                puts("IMU data-ready timeout");
                 healthy = false;
                 break;
             }
             if (ready & 1) {
-                if (!read_reg(imu, 0x35, raw, 6)) {
+                if (!imu_read(0x35, raw, 6)) {
                     healthy = false;
                     break;
                 }
@@ -132,7 +196,20 @@ class Capture final : public Source {
                 if (first < 0) {
                     first = last;
                 }
-                send({Kind::imu, motion++, last, axis(raw), axis(raw + 2), axis(raw + 4)});
+                Sample sample{Kind::imu, motion++, last, axis(raw), axis(raw + 2), axis(raw + 4)};
+                const auto calibrated = [](int16_t value, int i) {
+                    return float((value - imu_calibration.bias_counts[i]) /
+                                 imu_calibration.counts_per_g[i]);
+                };
+                sample.prediction =
+                    detector.update(last, calibrated(sample.x, 0), calibrated(sample.y, 1),
+                                    calibrated(sample.z, 2));
+                const auto label = motion::name(sample.prediction);
+                if (status.prediction != label) {
+                    status.prediction = label;
+                    refresh = t;
+                }
+                send(sample);
             }
             if (t >= next_battery) {
                 battery();
@@ -148,6 +225,9 @@ class Capture final : public Source {
                 refresh += 500000;
             }
             vTaskDelay(pdMS_TO_TICKS(2));
+        }
+        if (pulse_end) {
+            gpio_set_level(motor, 0);
         }
         if (!cancel) {
             status.state = State::saving;
@@ -189,6 +269,8 @@ class Capture final : public Source {
         return sample;
     }
     void counters(Stats &stats) const override {
+        stats.imu_retries = retries;
+        stats.failed_register = failed_register;
         stats.dropped_imu = lost_imu;
         stats.dropped_ppg = lost_ppg;
     }
@@ -219,9 +301,11 @@ bool init_sensors() {
     if (gpio_set_direction(GPIO_NUM_0, GPIO_MODE_INPUT) != ESP_OK) {
         return false;
     }
-    status.touch = attach(0x38, touch);
-    printf("Stop inputs: BOOT%s\n", status.touch ? " and FT3168" : "");
     attach(0x34, pmu);
+    motor_ready = init_motor();
+    if (!motor_ready) {
+        puts("Stage vibration unavailable");
+    }
     battery();
     publish(status);
     uint8_t id = 0, revision = 0;
@@ -229,7 +313,7 @@ bool init_sensors() {
         if (!attach(addr, imu)) {
             continue;
         }
-        if (read_reg(imu, 0, &id) && id == 0x05 && read_reg(imu, 1, &revision)) {
+        if (imu_read(0, &id) && id == 0x05 && imu_read(1, &revision)) {
             printf("QMI8658 @ 0x%02x ID %02x rev %02x | battery %d%%\n", addr, id, revision,
                    status.battery);
             // Standby, address auto-increment, +/-4 g at 62.5 Hz, accelerometer only
@@ -241,10 +325,31 @@ bool init_sensors() {
     return false;
 }
 
+void wait_for_start() {
+    Button start;
+    status.state = State::ready;
+    puts("Ready | Tap BOOT to start");
+    long long refresh = 0;
+    while (true) {
+        const auto now = esp_timer_get_time();
+        if (now >= refresh) {
+            battery();
+            publish(status);
+            refresh = now + 5000000;
+        }
+        // Consume the tap on release before creating the session
+        if (start.poll(!gpio_get_level(GPIO_NUM_0), now) == Button::mark) {
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10) + 1);
+    }
+}
+
 void finish(const char *error) {
     status.error = error;
     status.state = error ? State::error : State::done;
     publish(status);
     puts(error ? error : "Complete, unmounted");
 }
+
 } // namespace bsp

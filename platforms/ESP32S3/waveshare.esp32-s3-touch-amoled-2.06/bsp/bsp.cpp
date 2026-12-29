@@ -1,3 +1,6 @@
+//
+// Created by :: SPS :: on 27.12.2026
+//
 #include "bsp.hpp"
 #include <cstdio>
 #include "driver/sdmmc_host.h"
@@ -8,6 +11,7 @@
 #include "freertos/task.h"
 
 namespace bsp {
+
 static sdmmc_card_t *card;
 bool mount() {
     // Allow USB Serial/JTAG to reconnect after the flash reset
@@ -42,4 +46,5 @@ bool mount() {
     return true;
 }
 bool unmount() { return esp_vfs_fat_sdcard_unmount(mount_path, card) == ESP_OK; }
+
 } // namespace bsp

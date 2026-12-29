@@ -32,3 +32,10 @@ with tempfile.TemporaryDirectory() as tmp:
         raise RuntimeError("Invalid accelerometer calibration metadata")
     if (interrupted / "imu.csv").read_text().splitlines()[1] != "0,0,0,0,8192,0":
         raise RuntimeError("Calibration changed the raw IMU sample")
+    events = (interrupted / "events.csv").read_text().splitlines()
+    transitions = [row for row in events if ",state," in row]
+    if transitions != ["0,state,ACTIVE", "64000,state,WRIST UP"]:
+        raise RuntimeError("Incorrect state transitions")
+    summary = json.loads((interrupted / "summary.json").read_text())
+    if summary["imu_retries"] != 2 or summary["imu_failed_register"] != 0x35:
+        raise RuntimeError("Missing retry diagnostics")

@@ -11,6 +11,7 @@
 
 namespace logger {
 namespace {
+
 constexpr int second_us = 1'000'000;
 constexpr int sync_interval_us = 5 * second_us;
 constexpr int progress_interval_us = 10 * second_us;
@@ -92,6 +93,7 @@ Result record(const std::string &root, Source &source, Stats &stats) {
     }
     long long next_sync = sync_interval_us, next_report = progress_interval_us;
     long long last_imu = -1;
+    motion::State previous = motion::State::unknown;
     bool ok = true;
     Sample sample{};
     while (ok) {
@@ -113,6 +115,11 @@ Result record(const std::string &root, Source &source, Stats &stats) {
             ok = fprintf(imu.stream, "%d,%lld,%d,%d,%d,%d\n", sample.seq, sample.us, sample.x,
                          sample.y, sample.z, int(gap)) >= 0;
             ++stats.imu;
+            if (sample.prediction != previous) {
+                previous = sample.prediction;
+                ok = ok && fprintf(events.stream, "%lld,state,%s\n", sample.us,
+                                   motion::name(previous)) >= 0;
+            }
         }
         if (sample.us >= next_sync) {
             ok = ok && ppg.sync() && imu.sync() && events.sync();
@@ -143,12 +150,14 @@ Result record(const std::string &root, Source &source, Stats &stats) {
     if (!summary.stream ||
         fprintf(
             summary.stream,
-            R"({"duration_us":%lld,"ppg":%d,"imu":%d,"dropped_ppg":%d,"dropped_imu":%d,"imu_gaps":%d,"max_write_us":%d,"complete":%s})",
-            sample.us, stats.ppg, stats.imu, stats.dropped_ppg, stats.dropped_imu, stats.gaps,
-            stats.max_write_us, complete ? "true" : "false") < 0 ||
+            R"({"duration_us":%lld,"ppg":%d,"imu":%d,"dropped_ppg":%d,"dropped_imu":%d,"imu_retries":%d,"imu_failed_register":%d,"imu_gaps":%d,"max_write_us":%d,"complete":%s})",
+            sample.us, stats.ppg, stats.imu, stats.dropped_ppg, stats.dropped_imu,
+            stats.imu_retries, stats.failed_register, stats.gaps, stats.max_write_us,
+            complete ? "true" : "false") < 0 ||
         !summary.finish()) {
         return Result::storage;
     }
     return complete ? Result::complete : Result::acquisition;
 }
+
 } // namespace logger

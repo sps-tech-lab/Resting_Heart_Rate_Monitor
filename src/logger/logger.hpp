@@ -2,10 +2,12 @@
 // Created by :: SPS :: on 27.12.2026
 //
 #pragma once
+#include "motion.hpp"
 #include <cstdint>
 #include <string>
 
 namespace logger {
+
 inline constexpr int ppg_period = 10000;
 inline constexpr int imu_period = 16000;
 
@@ -15,8 +17,10 @@ struct Sample {
     int seq;
     long long us;
     int16_t x = 0, y = 0, z = 0;
+    motion::State prediction = motion::State::unknown;
 };
 struct Stats {
+    int imu_retries = 0, failed_register = -1;
     int ppg = 0, imu = 0, dropped_ppg = 0, dropped_imu = 0, gaps = 0, max_write_us = 0;
 };
 

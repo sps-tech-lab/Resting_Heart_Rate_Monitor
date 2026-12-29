@@ -1,5 +1,10 @@
+//
+// Created by :: SPS :: on 27.12.2026
+//
 #pragma once
+
 #include "logger.hpp"
+
 namespace bsp {
 class Fixture : public logger::Source {
   public:
@@ -13,4 +18,5 @@ class Fixture : public logger::Source {
   private:
     int ppg = 0, imu = 0;
 };
+
 } // namespace bsp

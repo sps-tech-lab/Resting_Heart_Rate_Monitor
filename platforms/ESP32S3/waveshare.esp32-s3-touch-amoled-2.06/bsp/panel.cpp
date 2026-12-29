@@ -1,3 +1,6 @@
+//
+// Created by :: SPS :: on 27.12.2026
+//
 #include "bsp.hpp"
 #include "screen.hpp"
 #include "driver/gpio.h"
@@ -12,6 +15,7 @@
 
 namespace bsp {
 namespace {
+
 constexpr int rows = 16;
 constexpr int column_offset = 22;
 constexpr auto reset_pin = GPIO_NUM_8;
@@ -64,6 +68,7 @@ void refresh(void *) {
     }
     vTaskDelete(nullptr);
 }
+
 } // namespace
 
 void publish(const Status &status) { xQueueOverwrite(mailbox, &status); }
@@ -115,4 +120,5 @@ bool init_screen() {
     }
     return xTaskCreate(refresh, "amoled", 5120, nullptr, 2, nullptr) == pdPASS;
 }
+
 } // namespace bsp
